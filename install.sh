@@ -14,7 +14,7 @@ set -euo pipefail
 WINEPREFIX_DIR="${WINEPREFIX_DIR:-$HOME/.wine-bambu-suite}"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$HOME/Downloads/bambu-suite}"
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
-APPS_DIR="$HOME/.local/share/applications"
+APPS_DIR="${APPS_DIR:-$HOME/.local/share/applications}"
 
 DOWNLOAD_PAGE="https://bambulab.com/en/download/suite"
 # Fallback if scraping the download page fails (verified 2026-07-21).
@@ -58,7 +58,16 @@ step "Preflight checks"
 [[ "$(uname -m)" == "x86_64" ]] || die "Bambu Suite is 64-bit x86 only; this machine is $(uname -m)."
 command -v apt-get >/dev/null || die "This script targets Debian/Ubuntu (apt-get not found)."
 command -v curl    >/dev/null || die "curl is required. Install it with: sudo apt install curl"
-sudo -v || die "This script needs sudo to install Wine."
+command -v sudo    >/dev/null || die "sudo is required to install Wine."
+
+# Don't use `sudo -v` here: it insists on a TTY even when the user has NOPASSWD,
+# which breaks unattended runs. Just report what to expect and let the first real
+# sudo call do the asking.
+if sudo -n true 2>/dev/null; then
+  info "sudo:    passwordless"
+else
+  info "sudo:    will prompt for your password"
+fi
 
 # shellcheck disable=SC1091
 . /etc/os-release

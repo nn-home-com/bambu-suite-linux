@@ -106,6 +106,15 @@ Inno Setup installer — NSIS's `/S` is *not* the right flag, even though it app
 | Bambu Suite | 01.03.00.00 (build 20260601) |
 | Prefix size | ~3 GB |
 
+`install.sh` has been run start-to-finish against a clean prefix on this setup, not just assembled
+from notes.
+
+All paths can be overridden if the defaults do not suit you:
+
+```bash
+WINEPREFIX_DIR=~/wine/bambu BIN_DIR=~/bin ./install.sh
+```
+
 ## Troubleshooting
 
 **Nothing happens / no window appears**
