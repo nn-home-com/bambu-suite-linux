@@ -11,7 +11,20 @@ BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 APPS_DIR="$HOME/.local/share/applications"
 
 PURGE_WINE=0
-[[ "${1:-}" == "--purge-wine" ]] && PURGE_WINE=1
+ASSUME_YES=0
+for arg in "$@"; do
+  case "$arg" in
+    --purge-wine) PURGE_WINE=1 ;;
+    -y|--yes)     ASSUME_YES=1 ;;
+    -h|--help)    echo "Usage: ./uninstall.sh [--purge-wine] [--yes]"; exit 0 ;;
+    *) echo "Unknown option: $arg" >&2; exit 1 ;;
+  esac
+done
+
+if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+  echo "Do not run this with sudo — it would delete root's files, not yours." >&2
+  exit 1
+fi
 
 echo "This will remove:"
 echo "  $WINEPREFIX_DIR              (Wine prefix, ~3 GB)"
@@ -20,8 +33,16 @@ echo "  $BIN_DIR/bambu-suite         (launcher)"
 echo "  desktop entries, menu entries and icons"
 [[ "$PURGE_WINE" == "1" ]] && echo "  wine-staging + the WineHQ apt repository"
 echo
-read -r -p "Continue? [y/N] " reply
-[[ "$reply" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 0; }
+if [[ "$ASSUME_YES" != "1" ]]; then
+  # Read from the terminal, never stdin — a piped invocation would otherwise
+  # consume the script itself as the answer. Testing `-r /dev/tty` is not
+  # enough: it can pass while opening the device still fails.
+  if ! read -r -p "Continue? [y/N] " reply 2>/dev/null < /dev/tty; then
+    echo "No terminal to confirm on. Re-run with --yes if you are sure." >&2
+    exit 1
+  fi
+  [[ "$reply" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 0; }
+fi
 
 # Stop anything still running in the prefix, otherwise files stay locked.
 if [[ -d "$WINEPREFIX_DIR" ]] && command -v wineserver >/dev/null; then
