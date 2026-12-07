@@ -259,6 +259,9 @@ if [[ "$MODE" == "check" ]]; then
     note_bad "BambuSuite.exe fehlt im Prefix"
   fi
   if [[ -x "$BIN_DIR/bambu-suite" ]]; then ok "Launcher: $BIN_DIR/bambu-suite"; else note_bad "Launcher fehlt unter $BIN_DIR/bambu-suite"; fi
+  if [[ -x "$BIN_DIR/bambu-suite" ]] && ! grep -q 'QTWEBENGINE_DISABLE_SANDBOX=1' "$BIN_DIR/bambu-suite"; then
+    note_bad "Launcher ist veraltet — Anmeldefenster, MakerWorld und Bibliothek bleiben leer."
+  fi
   if [[ -f "$APPS_DIR/bambu-suite.desktop" ]]; then ok "Menüeintrag vorhanden"; else note_bad "Menüeintrag fehlt"; fi
   if [[ -f "$WINEPREFIX_DIR/drive_c/windows/system32/d3d11.dll" ]] &&
      [[ $(stat -c%s "$WINEPREFIX_DIR/drive_c/windows/system32/d3d11.dll" 2>/dev/null || echo 0) -gt 2000000 ]]; then
@@ -613,6 +616,12 @@ set -euo pipefail
 export WINEPREFIX="\${WINEPREFIX:-$WINEPREFIX_DIR}"
 APP="\$WINEPREFIX/drive_c/Program Files/Bambu Suite/BambuSuite.exe"
 
+# Login, MakerWorld and Library are Qt WebEngine (Chromium) views. Chromium's
+# Windows sandbox does not work under Wine: the renderers start, receive the
+# page, then hang — every web view stays blank. Wine is no security boundary,
+# so the sandbox protects nothing here anyway.
+export QTWEBENGINE_DISABLE_SANDBOX=1
+
 if [[ ! -f "\$APP" ]]; then
   echo "Bambu Suite ist nicht installiert (\$WINEPREFIX)." >&2
   echo "Installation: $REPO_URL" >&2
@@ -655,7 +664,7 @@ if (( RUN_SMOKE_TEST )); then
   step "Testlauf"
   info "Bambu Suite wird kurz gestartet — ein Fenster öffnet und schließt sich."
   smoke_log=$(mktemp)
-  ( WINEDEBUG=-all setsid wine "$APP_EXE" >"$smoke_log" 2>&1 & ) || true
+  ( WINEDEBUG=-all QTWEBENGINE_DISABLE_SANDBOX=1 setsid wine "$APP_EXE" >"$smoke_log" 2>&1 & ) || true
 
   # Match the full path, not just the exe name: another prefix's instance
   # already running would otherwise be mistaken for our own success.
