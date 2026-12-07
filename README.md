@@ -107,9 +107,13 @@ silently.
 | `corefonts` | Without them the UI falls back to substitute fonts and clips labels |
 | `dxvk` | Qt 6 Quick renders through Direct3D 11. DXVK translates to Vulkan and is markedly more stable than wined3d's OpenGL path |
 
-**5. Installs Bambu Suite.** Scrapes the current installer URL off the official download page
-(pinned fallback included), then runs it with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. It is an
-Inno Setup installer — NSIS's `/S` is *not* the right flag, even though it appears to work.
+**5. Installs Bambu Suite.** Resolves the current installer URL: release-notes wiki first (the
+official download page sits behind a Cloudflare challenge curl cannot pass), then the download
+page, then a pinned fallback. An installer you already downloaded yourself — in `~/Downloads` or
+in the script's download dir — is preferred over re-downloading if it is the same or newer;
+`./install.sh --file PATH` forces one explicitly. Then runs it with
+`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`. It is an Inno Setup installer — NSIS's `/S` is *not*
+the right flag, even though it appears to work.
 
 **6. Installs the launcher** to `~/.local/bin/bambu-suite` and a desktop entry with
 `StartupWMClass=bambusuite.exe`, so the window is matched to the correct task manager entry. Both
@@ -218,6 +222,13 @@ existing prefix instead:
 ```bash
 ./install.sh --version-only   # check what upstream currently offers
 ./install.sh                  # reuses the existing prefix, installs the new version
+```
+
+If you already downloaded the new installer yourself, the script picks it up automatically from
+`~/Downloads` (or `~/Downloads/bambu-suite/`) — or point at it explicitly:
+
+```bash
+./install.sh --file ~/Downloads/Bambu_Suite_Public_Win_01.06.01.01.exe
 ```
 
 ## Uninstalling

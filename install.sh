@@ -14,7 +14,7 @@
 #
 set -Eeuo pipefail
 
-SELF_VERSION="1.1"
+SELF_VERSION="1.2"
 REPO_URL="https://github.com/nn-home-com/bambu-suite-linux"
 
 # ---------------------------------------------------------------- configuration
@@ -25,8 +25,12 @@ BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 APPS_DIR="${APPS_DIR:-$HOME/.local/share/applications}"
 
 DOWNLOAD_PAGE="https://bambulab.com/en/download/suite"
-# Verified 2026-07-21; used only if the download page cannot be parsed.
-FALLBACK_URL="https://public-cdn.bblmw.com/general_pkg/prod/setup/20260601_205006_680/BambuSuite_Public_Win_01.03.00.00.exe"
+# Fallback in two stages: the download page is behind a Cloudflare challenge
+# that curl cannot pass, and the release-notes wiki lists every past release,
+# so a single pinned URL goes stale within weeks. If both fail, the newest
+# installer already in DOWNLOAD_DIR is used.
+FALLBACK_URL="https://public-cdn.bblmw.com/general_pkg/prod/setup/20261124_164213_20/Bambu_Suite_Public_Win_01.06.01.00.exe"
+RELEASE_NOTES_PAGE="https://wiki.bambulab.com/en/software/bambu-suite/release-notes"
 
 MONO_VERSION_DEFAULT="11.2.0"
 GECKO_VERSION_DEFAULT="2.47.4"
@@ -56,6 +60,15 @@ dim()  { printf '      %s%s%s\n' "$C_DIM" "$*" "$C_RST"; }
 ok()   { printf '  %s✓%s   %s\n' "$C_GRN" "$C_RST" "$*"; }
 warn() { printf '  %s!%s   %s\n' "$C_YEL" "$C_RST" "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
+
+# True when $1 is at least as new as $2 (dot-separated version strings).
+# sort -V is ascending, so the *last* line is the newer of the two.
+ver_ge() {
+  [[ "$1" == "$2" ]] && return 0
+  local top
+  top=$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)
+  [[ "$top" == "$1" ]]
+}
 
 die() {
   printf '\n%s┌─ Abbruch ───────────────────────────────────────────%s\n' "$C_RED$C_BLD" "$C_RST"
@@ -138,12 +151,34 @@ fetch() {
   fi
 }
 
+# Release-notes wiki: every past release listed, newest first — the official
+# download page sits behind a Cloudflare challenge curl cannot pass.
 resolve_installer_url() {
   local url=""
-  url=$(curl -fsSL --retry 2 --connect-timeout 20 -A 'Mozilla/5.0 (X11; Linux x86_64)' "$DOWNLOAD_PAGE" 2>/dev/null \
-        | grep -oE 'https://[^"]*BambuSuite[^"]*\.exe' | sort -u | head -1) || true
+  url=$(curl -fsSL --retry 2 --connect-timeout 20 -A 'Mozilla/5.0 (X11; Linux x86_64)' "$RELEASE_NOTES_PAGE" 2>/dev/null \
+        | grep -oE 'https://[^"]*Bambu[^"]*Win_[^"]*\.exe' | sort -uV | tail -1) || true
+  [[ -z "$url" ]] && url=$(curl -fsSL --retry 2 --connect-timeout 20 -A 'Mozilla/5.0 (X11; Linux x86_64)' "$DOWNLOAD_PAGE" 2>/dev/null \
+        | grep -oE 'https://[^"]*BambuSuite[^"]*\.exe' | sort -uV | tail -1) || true
   [[ -z "$url" ]] && url="$FALLBACK_URL"
   printf '%s' "$url"
+}
+
+# The user may have dropped a newer installer next to our download dir
+# (browser download, or a copy) — prefer it over whatever upstream offers, so
+# re-running ./install.sh upgrades from a local file without re-downloading.
+local_newest_installer() {
+  local d f v best="" bestv=""
+  for d in "$DOWNLOAD_DIR" "$HOME/Downloads"; do
+    for f in "$d"/*Bambu*Win_*.exe "$d"/*Bambu*win*.exe; do
+      [[ -s "$f" ]] || continue
+      v=$(version_from_url "$f")
+      [[ "$v" == "unbekannt" ]] && continue
+      if [[ -z "$best" ]] || ver_ge "$v" "$bestv"; then
+        bestv="$v"; best="$f"
+      fi
+    done
+  done
+  [[ -n "$best" ]] && printf '%s' "$best"
 }
 
 version_from_url() { basename "$1" | grep -oE '[0-9]{2}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}' || echo "unbekannt"; }
@@ -160,6 +195,7 @@ $REPO_URL
 Verwendung: ./install.sh [Option]
 
   (ohne Option)     Installation, fragt vorher nach
+  --file PATH       Lokalen Installer stattdessen verwenden
   --yes, -y         Installation ohne Rückfragen (unbeaufsichtigt)
   --check           Bestehende Installation prüfen und Diagnose ausgeben
   --reset           Wine-Prefix vorher löschen und komplett neu aufbauen
@@ -175,6 +211,7 @@ Pfade lassen sich per Umgebungsvariable überschreiben:
 EOF
 }
 
+FORCE_EXE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help)       usage; exit 0 ;;
@@ -183,10 +220,19 @@ while [[ $# -gt 0 ]]; do
     --reset)         RESET_PREFIX=1 ;;
     --version-only)  MODE="version" ;;
     --no-smoke-test) RUN_SMOKE_TEST=0 ;;
+    --file)          [[ $# -ge 2 ]] || die "--file erwartet einen Pfad." "Beispiel: ./install.sh --file ~/Downloads/Bambu_Suite_Public_Win_01.06.01.01.exe"
+                     FORCE_EXE="$2"; shift ;;
+    --file=*)        FORCE_EXE="${1#--file=}" ;;
     *) die "Unbekannte Option: $1" "./install.sh --help zeigt alle Optionen." ;;
   esac
   shift
 done
+
+if [[ -n "$FORCE_EXE" ]]; then
+  [[ -s "$FORCE_EXE" ]] || die "--file: Datei nicht gefunden: $FORCE_EXE"
+  file -b "$FORCE_EXE" 2>/dev/null | grep -qi 'PE32\|MS-DOS executable' \
+    || die "--file: kein Windows-Installer: $FORCE_EXE"
+fi
 
 if [[ "$MODE" == "version" ]]; then
   u=$(resolve_installer_url)
@@ -493,23 +539,52 @@ ok "Container konfiguriert"
 
 step "Bambu Suite herunterladen"
 mkdir -p "$DOWNLOAD_DIR"
+
 URL=$(resolve_installer_url)
-EXE="$DOWNLOAD_DIR/$(basename "$URL")"
 VERSION=$(version_from_url "$URL")
-info "Version $VERSION"
+
+# Prefer an installer the user already has locally over re-downloading.
+# (Only in install mode: --check/--version-only must not touch the download
+# dir, and --file paths were already validated above.)
+LOCAL_EXE=""
+if [[ -n "$FORCE_EXE" ]]; then
+  LOCAL_EXE="$FORCE_EXE"
+else
+  LOCAL_EXE=$(local_newest_installer || true)
+fi
 
 # A CDN error page saved as .exe is the classic silent failure here, so verify
 # it really is a Windows binary before handing it to Wine.
 valid_exe() { [[ -s "$1" ]] && { ! have file || file -b "$1" | grep -qi 'PE32\|MS-DOS executable'; }; }
 
-if valid_exe "$EXE"; then
-  dim "bereits heruntergeladen"
-else
-  [[ -e "$EXE" ]] && rm -f "$EXE"
-  retry fetch "$URL" "$EXE" || die "Der Download ist fehlgeschlagen." "Internetverbindung prüfen und Skript erneut starten — es macht dort weiter, wo es aufgehört hat."
-  valid_exe "$EXE" || { rm -f "$EXE"; die "Die heruntergeladene Datei ist kein gültiger Installer." "Vermutlich hat Bambu Lab die Adresse geändert. Bitte ein Issue aufmachen: $REPO_URL/issues"; }
+SKIP_DOWNLOAD=0
+if [[ -n "$LOCAL_EXE" ]] && valid_exe "$LOCAL_EXE"; then
+  v=$(version_from_url "$LOCAL_EXE")
+  if [[ "$v" != "unbekannt" ]] && ver_ge "$v" "$VERSION"; then
+    info "Verwende lokalen Installer (Version $v)."
+    VERSION="$v"
+    URL="$LOCAL_EXE"
+    [[ "$(dirname "$LOCAL_EXE")" == "$DOWNLOAD_DIR" ]] || cp -f "$LOCAL_EXE" "$DOWNLOAD_DIR/"
+    EXE="$DOWNLOAD_DIR/$(basename "$LOCAL_EXE")"
+    SKIP_DOWNLOAD=1
+    ok "Installer bereit: $EXE ($(du -h "$EXE" | cut -f1))"
+  else
+    dim "Upstream-Version $VERSION ist neuer als der lokale Installer — lade sie."
+  fi
 fi
-ok "Installer bereit ($(du -h "$EXE" | cut -f1))"
+
+if (( SKIP_DOWNLOAD == 0 )); then
+  EXE="$DOWNLOAD_DIR/$(basename "$URL")"
+  info "Version $VERSION"
+  if valid_exe "$EXE"; then
+    dim "bereits heruntergeladen"
+  else
+    [[ -e "$EXE" ]] && rm -f "$EXE"
+    retry fetch "$URL" "$EXE" || die "Der Download ist fehlgeschlagen." "Internetverbindung prüfen und Skript erneut starten — es macht dort weiter, wo es aufgehört hat."
+    valid_exe "$EXE" || { rm -f "$EXE"; die "Die heruntergeladene Datei ist kein gültiger Installer." "Vermutlich hat Bambu Lab die Adresse geändert. Bitte ein Issue aufmachen: $REPO_URL/issues"; }
+  fi
+  ok "Installer bereit ($(du -h "$EXE" | cut -f1))"
+fi
 
 step "Bambu Suite installieren"
 info "Das dauert einige Minuten, bitte nicht abbrechen …"
